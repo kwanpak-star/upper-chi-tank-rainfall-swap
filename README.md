@@ -1,88 +1,61 @@
-# Upper Chi tank model: rainfall-swap and variance-decomposition framework
+# Upper Chi tank–Muskingum study: code and inputs
 
-Code for the study *[title to be finalised]* by Kwanchai Pakoksung (Khon Kaen University).
-
-The framework tests which areal rainfall method (arithmetic mean AM, Thiessen THI, Delaunay interpolation DEL) and how many tanks (2, 3 or 4) suit an hourly Sugawara tank model. It separates the effect of the rainfall used to run the model from the effect of the rainfall used to calibrate it. The test basin is the Upper Chi River Basin, Thailand (four gauges: E.5, E.6C, E.23, E.21; 2020–2025).
-
-The workflow has five parts:
-
-1. Annual rainfall quality control and correction of discharge level shifts
-2. Hourly areal rainfall by AM, THI and DEL, with a leave-one-station-out test
-3. Cascade calibration with Differential Evolution (KGE objective, 3 seeds)
-4. A full rainfall-swap matrix: every parameter set run with every rainfall input
-5. Balanced variance decomposition of per-year KGE, Sobol sensitivity analysis and water-balance checks
+Research question: once parameter compensation and year-to-year variability are accounted for,
+do the areal rainfall method (AM, Thiessen, Delaunay) and the number of tanks (2, 3, 4) still matter,
+and how do errors in the rain data hide in the calibrated parameters?
 
 ## Requirements
-
-Python 3.10 or later. The results were produced with Python 3.13, numpy 2.5, pandas 3.0, scipy 1.18, numba 0.68, shapely 2.2, pyshp 3.2 and matplotlib 3.11.
-
+Python 3.10+ with numpy, pandas, scipy, matplotlib, pyshp, shapely, numba
 ```
-pip install -r requirements.txt
+pip install numpy pandas scipy matplotlib pyshp shapely numba
 ```
 
-scipy 1.11 or later is needed for `scipy.stats.sobol_indices`, and shapely 2.0 or later for `shapely.contains_xy`.
-
-## Input data (folder `data/`)
-
-| File | Content | Source |
+## Inputs (folder `data/`)
+| file | content | status |
 |---|---|---|
-| `rain_hourly_clean_selected.csv` | Hourly rainfall, 42 gauges, 2020–2025 (mm/h) | Hydro-Informatics Institute (HII) open data |
-| `rain_station_coords.csv` | `station, lon, lat` of the 42 gauges | HII |
-| `discharge_hourly_clean.csv` | Hourly discharge at E.5, E.23, E.6C, E.21 (m³/s) | Royal Irrigation Department (RID) |
-| `Runoff_station_coor.csv` | Coordinates of the four discharge gauges | RID |
-| `eto_RID_ModifiedPenman.csv` | Monthly reference evapotranspiration (mm/day), Modified Penman | RID |
-| `E21_subbasin.shp` (+ `.dbf`, `.shx`, `.prj`) | Sub-basins A1–A4, WGS84 | This study |
+| rain_hourly_clean_selected.csv | hourly rain, 42 gauges, 2020–2025 (mm/h) | included |
+| discharge_hourly_clean.csv | hourly discharge E.5, E.23, E.6C, E.21 (m³/s), spikes removed | included |
+| E21_subbasin.shp (+ .dbf .shx .prj) | 4 sub-basin polygons A1–A4, WGS84 | included |
+| Runoff_station_coor.csv | coordinates of the 4 discharge gauges | included |
+| rain_station_coords.csv | `station, lon, lat` of the 42 gauges, from rg_E21basin.csv (same positions in the 2020 and 2022 metadata) | included |
+| eto_RID_ModifiedPenman.csv | monthly mean reference ET (mm/day); Chaiyaphum row used | included |
 
-Hourly rainfall is available from the HII open data catalogue: http://tiservice.hii.or.th/opendata/data_catalog/hourly_rain/
+Note: `Selected_Discharge.csv` (used by the earlier v03 runs) still holds 13 spikes that
+`discharge_hourly_clean.csv` removed (e.g. E.21 1,187.9 m³/s on 2021-10-02 20:00), so the clean file is used here.
 
-Discharge and evapotranspiration data were obtained from RID: https://hyd-app-db.rid.go.th/hydro3hd_admsl.html
+## Steps
+Step numbers follow the study design; script numbers follow the order you run them.
 
-[Author: state here whether the RID files are included in this repository or must be requested from RID.]
+| step | script to run | what it does | status |
+|---|---|---|---|
+| 1 | 01_qc.py | rain and discharge QC; sets suspect station-years to missing; corrects the discharge level shifts listed in config.DISCHARGE_SHIFTS and writes output/discharge_qc.csv, which all later steps read | ready |
+| 2 | 02_areal_rain.py | AM, THI, DEL areal rain per sub-basin + leave-one-station-out test | ready |
+| 3 | model.py (not run by itself) | tank (2/3/4) + sub-basin routing (kc) + Muskingum reach routing and loss; network A1→E.5, A3→E.6C, A2+E.5→E.23, A4+all→E.21 | v2 |
+| 4 | 03_calibrate.py | Differential Evolution, KGE, 3 seeds, QC-corrected rain, all methods × tanks | ready |
+| 6 | 03_calibrate.py (same run) | same calibration with the original rain (data-error experiment) | ready |
+| 5 | 04_swap.py | run every parameter set with every rain input | after 4 and 6 |
+| 7 | 05_evaluate.py | calibration/validation KGE, r, alpha, beta, NSE, PBIAS per gauge, period and year | after 4 and 6 |
+| 8 | 06_compare.py | variance decomposition, swap matrix, data-error table, loss solutions | after 5 |
+| 9 | 07_sensitivity.py | Sobol first- and total-order indices | to come |
+| 10 | 08_checks.py | water-balance closure, consistency checks | to come |
 
-## How to run
-
-All settings (file paths, calibration and validation windows, QC threshold, discharge corrections) are in `config.py`. The model (tank model, sub-basin linear reservoir, Muskingum reaches with loss fractions) is in `model.py`.
-
-Run the scripts in order from the repository folder:
-
+Run order, from this folder (`python3` on Linux/Mac, `python` on Windows):
 ```
-python 01_qc.py               # rainfall QC, discharge level-shift correction
-python 02_areal_rain.py       # AM, THI, DEL areal rainfall; leave-one-station-out test
-python 03_calibrate.py        # 54 calibrations (3 methods x 3 tank numbers x 3 seeds x 2 rainfall versions)
-python 04_swap.py             # rainfall swap: 324 runs
-python 05_evaluate.py         # KGE, r, alpha, beta, NSE, PBIAS per gauge, period and year
-python 06_compare.py          # variance decomposition and swap matrix
-python 07_sensitivity.py 2048 # Sobol indices, n = 2048 base samples
-python 08_checks.py           # water balance, volumes, parameters on bounds
+python 01_qc.py
+python 02_areal_rain.py
+python 03_calibrate.py      # 54 jobs (steps 4 and 6), about 1.5-2 h with 2 cores; resumable
+python 04_swap.py
+python 05_evaluate.py
+python 06_compare.py
 ```
+Results go to `output/`.
 
-`03_calibrate.py` and `07_sensitivity.py` accept `--workers N` to run in parallel. With 2 cores, calibration takes about 1.5–2 h and can be resumed if stopped. With n = 2048, the Sobol analysis runs 114,688 model runs per rainfall method.
+## Model version v2 (sub-basin routing)
+v1 sent each sub-basin's tank runoff straight to its outlet. For the 4,190 km² sub-basin A1 this gave
+one-hour spikes (up to about 1,950 m³/s at E.5 on 2022-09-30, observed 357 m³/s). v2 routes each
+sub-basin's runoff through a linear reservoir with lag `kc` (1-96 h, calibrated), and widens the upper
+bounds that v1 calibrations sat on: h1 to 100, h2 to 200, h3 to 300 mm, b1 to 0.3, a4 (3 tanks) to 0.05,
+reach K to 600 h.
 
-## Outputs (folder `output/`)
-
-| Folder or file | Content |
-|---|---|
-| `qc_*.csv`, `rain_qc_*.csv`, `discharge_qc.csv` | QC results and corrected inputs |
-| `areal_rain_*.csv`, `loso_*.csv` | Areal rainfall and leave-one-station-out scores |
-| `calib/` | Calibrated parameters, one JSON file per set |
-| `swap/` | Per-year KGE of every rainfall-swap run |
-| `eval/` | Calibration and validation metrics |
-| `compare/` | Variance shares, swap matrix, loss solutions |
-| `sensitivity/` | Sobol first- and total-order indices with bootstrap confidence intervals |
-| `checks/` | Water-balance closure, volumes, parameters on bounds |
-
-## Reproducibility
-
-Every random step uses a fixed seed. Differential Evolution uses `seed x 100 + stage` for each calibration stage, so the same input files give the same parameters.
-
-## Citation
-
-[Author: add the article reference and the Zenodo DOI after release.]
-
-## Licence
-
-MIT (see `LICENSE`).
-
-## Contact
-
-Kwanchai Pakoksung, Department of Civil Engineering, Faculty of Engineering, Khon Kaen University. kwanpak@kku.ac.th
+Before running v2, move the v1 results out of the way (03_calibrate.py stops if it finds v1 files):
+`output/calib`, `output/swap`, `output/eval`, `output/compare` → `output_v1/`.
